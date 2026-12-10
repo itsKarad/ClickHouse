@@ -11,7 +11,7 @@ INSERT INTO test SELECT number % 3 AS g, number AS x FROM numbers(10);
 -- Injective unwrap fires under group_by_use_nulls.
 EXPLAIN SYNTAX run_query_tree_passes = 1 SELECT g, count() FROM test GROUP BY g ORDER BY g LIMIT 2 BY toString(g);
 
--- Function-keys elimination fires under WITH ROLLUP.
+-- Function keys are preserved under `WITH ROLLUP`.
 EXPLAIN SYNTAX run_query_tree_passes = 1 SELECT g, count() FROM test GROUP BY g WITH ROLLUP ORDER BY g LIMIT 2 BY g, g + 1;
 
 -- Injective unwrap fires under WITH CUBE.

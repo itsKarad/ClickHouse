@@ -33,6 +33,10 @@ public:
         if (!query->hasLimitBy())
             return;
 
+        /// Subtotals can fill `GROUP BY` keys independently, breaking dependencies between `LIMIT BY` keys.
+        if (query->isGroupByWithRollup() || query->isGroupByWithCube() || query->isGroupByWithGroupingSets())
+            return;
+
         removeKeysThatAreFunctionsOfOtherKeys(query->getLimitBy().getNodes());
     }
 };
