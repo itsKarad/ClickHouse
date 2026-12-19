@@ -6,10 +6,15 @@
 #include <Analyzer/QueryNode.h>
 #include <Analyzer/SortNode.h>
 #include <Columns/IColumn.h>
-#include <Functions/FunctionFactory.h>
+#include <Common/checkStackSize.h>
+#include <Core/Settings.h>
 
 namespace DB
 {
+namespace Setting
+{
+    extern const SettingsBool use_with_fill_by_sorting_prefix;
+}
 
 namespace
 {
@@ -28,9 +33,12 @@ public:
 
         const auto group_by_keys = getGroupByKeys(*query_node);
 
+        auto & order_by = query_node->getOrderBy().getNodes();
+        bool in_fill_prefix = getSettings()[Setting::use_with_fill_by_sorting_prefix]
+            && std::ranges::any_of(order_by, [](const QueryTreeNodePtr & key) { return key->as<SortNode &>().withFill(); });
         QueryTreeNodes result_nodes;
 
-        for (auto & sort_node : query_node->getOrderBy().getNodes())
+        const auto append_key = [&](const auto & self, const QueryTreeNodePtr & sort_node, bool nested) -> void
         {
             auto & sort_node_typed = sort_node->as<SortNode &>();
             auto * function_expression = sort_node_typed.getExpression()->as<FunctionNode>();
@@ -43,7 +51,16 @@ public:
                         { return argument->getResultType()->createColumn()->isCollationSupported(); })))
             {
                 result_nodes.push_back(sort_node);
-                continue;
+                return;
+            }
+
+            if (nested)
+            {
+                checkStackSize();
+                /// `WITH FILL` copies only prefix keys. Keep a selected inner tuple alongside its elements.
+                if (std::ranges::any_of(query_node->getProjection().getNodes(), [&](const QueryTreeNodePtr & column)
+                    { return column->isEqualLocal(*function_expression, {.compare_aliases = false}); }))
+                    result_nodes.push_back(sort_node);
             }
 
             auto & tuple_arguments_nodes = function_expression->getArguments().getNodes();
@@ -53,11 +70,21 @@ public:
                     sort_node_typed.getSortDirection(),
                     sort_node_typed.getNullsSortDirection(),
                     sort_node_typed.getCollator());
-                result_nodes.push_back(std::move(result_sort_node));
+                if (in_fill_prefix)
+                    self(self, result_sort_node, true);
+                else
+                    result_nodes.push_back(std::move(result_sort_node));
             }
+        };
+
+        for (const auto & sort_node : order_by)
+        {
+            if (sort_node->as<SortNode &>().withFill())
+                in_fill_prefix = false;
+            append_key(append_key, sort_node, false);
         }
 
-        query_node->getOrderBy().getNodes() = std::move(result_nodes);
+        order_by = std::move(result_nodes);
     }
 };
 
