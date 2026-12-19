@@ -1,0 +1,28 @@
+<test>
+    <create_query>
+        CREATE TABLE group_by_top_k_serialized_keys
+        (
+            ts DateTime,
+            e LowCardinality(String),
+            c LowCardinality(String)
+        )
+        ENGINE = MergeTree ORDER BY ts
+    </create_query>
+    <fill_query>
+        INSERT INTO group_by_top_k_serialized_keys
+        SELECT
+            toDateTime('2026-01-01 00:00:00') + intDiv(number, 8),
+            concat('event_', toString(intHash32(number) % 3)),
+            concat('country_', toString(intHash64(number) % 2))
+        FROM numbers_mt(5000000)
+    </fill_query>
+    <fill_query>OPTIMIZE TABLE group_by_top_k_serialized_keys FINAL</fill_query>
+
+    <!-- With ascending input, the prefix heap ranks every new timestamp ahead of its boundary.
+         The hash table keeps growing and benefits from prefetching the serialized keys. -->
+    <query>SELECT ts, e, c, count() FROM group_by_top_k_serialized_keys GROUP BY ts, e, c ORDER BY ts DESC LIMIT 100 SETTINGS max_threads = 1 FORMAT Null</query>
+    <!-- In the opposite direction the heap skips almost every row. Keep the reader from skipping them first. -->
+    <query>SELECT ts, e, c, count() FROM group_by_top_k_serialized_keys GROUP BY ts, e, c ORDER BY ts ASC LIMIT 100 SETTINGS max_threads = 1, enable_group_by_top_k_dynamic_filtering = 0 FORMAT Null</query>
+
+    <drop_query>DROP TABLE IF EXISTS group_by_top_k_serialized_keys</drop_query>
+</test>

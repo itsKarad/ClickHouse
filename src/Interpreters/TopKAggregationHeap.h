@@ -89,7 +89,8 @@ struct TopKAggregationHeapBase
             publishBoundary();
     }
 
-    [[nodiscard]] bool everRejected() const { return skipped_rows > 0 || evicted_keys > 0; }
+    [[nodiscard]] bool hasSkippedRows() const { return skipped_rows > 0; }
+    [[nodiscard]] bool everRejected() const { return hasSkippedRows() || evicted_keys > 0; }
 
     [[nodiscard]] bool needsTrim() const { return heap_indices.size() > next_trim_size; }
 

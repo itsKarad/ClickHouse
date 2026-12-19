@@ -1382,16 +1382,21 @@ void Aggregator::executeImpl(
 
     const bool top_k = params.top_k && !method.top_k_heap.frozen;
 
-    /// No precomputed hashes along with the top-K filter, for the same reason as no prefetch below.
+    /// See `minBytesForPrefetch` for why a method whose cells carry no mapped value gets a smaller threshold.
+    const size_t min_bytes = minBytesForPrefetch<typename Method::Data, State::has_mapped>(min_bytes_for_prefetch);
+
+    /// A prefix heap can evict keys without skipping any rows or pruning the hash table.
+    /// Once the table exceeds L2, keep prefetching by the hashes that the lookups reuse.
     if constexpr (requires { state.disablePrecomputedHashes(); })
     {
-        if (top_k)
+        const auto & heap = method.top_k_heap;
+        if (top_k && (!heap.is_prefix_mode || heap.hasSkippedRows() || bytesForPrefetch(method.data) <= min_bytes))
             state.disablePrecomputedHashes();
     }
 
     auto execute = [&]<bool prefetch_v, bool top_k_v>(bool no_more_keys_arg, bool use_compiled_functions)
     {
-        /// No prefetch along with the top-K filter. The filter skips rows without a lookup in the hash table,
+        /// No look-ahead prefetch along with the top-K filter. The filter skips rows without a lookup in the hash table,
         /// and the look-ahead would calculate the hashes and prefetch the cells for these rows as well.
         /// The hash table is small with the filter, unless the limit is large or only a prefix of the keys
         /// is ranked, and in these cases the prefetch does not make the aggregation faster either.
@@ -1411,9 +1416,6 @@ void Aggregator::executeImpl(
             /// hash, so a method that materializes its key there (e.g. serializing all key columns)
             /// would pay its dominant per-row cost twice - far more than the cache miss the prefetch
             /// hides. See `has_cheap_key_holder`.
-            /// See `minBytesForPrefetch` for why a method whose cells carry no mapped value gets a
-            /// smaller threshold.
-            const size_t min_bytes = minBytesForPrefetch<typename Method::Data, State::has_mapped>(min_bytes_for_prefetch);
             const bool prefetch = State::has_cheap_key_holder && params.enable_prefetch
                 && (bytesForPrefetch(method.data) > min_bytes);
 
